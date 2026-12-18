@@ -35,6 +35,7 @@ h1{font-size:22px;margin:0 0 4px;text-wrap:balance}
 .panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px;display:flex;flex-direction:column;gap:14px}
 h2{font-size:14px;margin:0;color:var(--muted);font-weight:700;letter-spacing:.02em}
 label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted)}
+select{font:inherit;font-weight:700;color:inherit;background:transparent;border:1px solid currentColor;border-radius:6px;padding:0 4px}
 input[type=number]{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:8px 10px;width:100%;font-variant-numeric:tabular-nums}
 input:focus-visible,button:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .unit{display:flex;align-items:center;gap:8px}
@@ -96,13 +97,13 @@ th{color:var(--muted);font-weight:500;font-size:12px}
     <section class="panel" aria-label="結果" aria-live="polite">
       <h2>結果</h2>
       <div class="tiles">
-        <div class="tile main"><div class="k">全アカウント合計で1体以上出る確率</div><div class="v" id="hit">-</div><div class="s" id="hitSub"></div></div>
+        <div class="tile main"><div class="k">全アカウント合計で <select id="kk" aria-label="当たりの個数"><option value="1">1体</option><option value="2">2体</option><option value="3">3体</option><option value="4">4体</option><option value="5">5体</option><option value="6">6体</option><option value="7">7体</option><option value="8">8体</option><option value="9">9体</option><option value="10">10体</option></select> 以上出る確率</div><div class="v" id="hit">-</div><div class="s" id="hitSub"></div></div>
         <div class="tile"><div class="k">全アカウントで1体も出ない確率</div><div class="v" id="miss">-</div></div>
-        <div class="tile"><div class="k">同じ合計連数を1アカウントで回した場合</div><div class="v" id="single">-</div><div class="s" id="diff"></div></div>
+        <div class="tile"><div class="k">同じ合計連数を1アカウントで回した場合（<span class="kk-l"></span>体以上）</div><div class="v" id="single">-</div><div class="s" id="diff"></div></div>
       </div>
       <div class="tbl">
         <table>
-          <thead><tr><th>アカウント</th><th>連数</th><th>開始かけら</th><th>ホシ玉の期待個数</th><th>1体以上出る確率</th></tr></thead>
+          <thead><tr><th>アカウント</th><th>連数</th><th>開始かけら</th><th>ホシ玉の期待個数</th><th><span class="kk-l"></span>体以上出る確率</th></tr></thead>
           <tbody id="rows"></tbody>
         </table>
       </div>
@@ -115,24 +116,43 @@ th{color:var(--muted);font-weight:500;font-size:12px}
 const $ = id => document.getElementById(id);
 const pct = x => (x * 100).toFixed(x >= 0.9995 ? 2 : 2) + "%";
 
-// 1アカウントで N 連したときの {miss: 1体も出ない確率, eH: ホシ玉の期待個数}
+const KM = 10;                       // 選べる最大の個数
+const LF = [0];                      // log(n!) のキャッシュ
+const lfact = n => { while (LF.length <= n) LF.push(LF[LF.length - 1] + Math.log(LF.length)); return LF[n]; };
+const lg = (cnt, x) => cnt === 0 ? 0 : cnt * Math.log(x);
+// 二項分布 Bin(n, pr) の j=0..KM-1 の確率
+function binPmf(n, pr) {
+  const out = new Array(KM).fill(0);
+  for (let j = 0; j < KM && j <= n; j++) {
+    if (pr <= 0) out[j] = j === 0 ? 1 : 0;
+    else if (pr >= 1) out[j] = j === n ? 1 : 0;
+    else out[j] = Math.exp(lfact(n) - lfact(j) - lfact(n - j) + j * Math.log(pr) + (n - j) * Math.log(1 - pr));
+  }
+  return out;
+}
+function conv(a, b) {
+  const out = new Array(KM).fill(0);
+  for (let i = 0; i < KM; i++) if (a[i]) for (let j = 0; i + j < KM; j++) out[i + j] += a[i] * b[j];
+  return out;
+}
+// 1アカウントで N 連したときの {dist: 当たり数が j 体の確率(j<KM), eH: ホシ玉の期待個数}
 function calc(N, s0, p, s5, cup, start, per) {
-  const q = p / s5, r = s5 - p, nq = 1 - q;
-  const lf = [0];
-  for (let i = 1; i <= N; i++) lf[i] = lf[i - 1] + Math.log(i);
-  const lg = (cnt, x) => cnt === 0 ? 0 : cnt * Math.log(x);
-  let miss = 0, eH = 0;
+  const q = p / s5, h2 = cup + (1 - cup) * q;
+  const dist = new Array(KM).fill(0), cache = new Map();
+  let eH = 0;
   for (let K = 0; K <= N; K++) {
     const H = Math.floor((s0 + K) / per);
-    const lc = lf[N] - lf[K] - lf[N - K];
-    const early = Math.min(H, start - 1), late = Math.max(H - (start - 1), 0);
-    const lp = lc + lg(K, 1 - s5) + lg(N - K, r) + lg(early, nq) + lg(late, (1 - cup) * nq);
-    const pr = Math.exp(lc + lg(K, 1 - s5) + lg(N - K, s5));
+    const pr = Math.exp(lfact(N) - lfact(K) - lfact(N - K) + lg(K, 1 - s5) + lg(N - K, s5));
     eH += pr * H;
-    miss += Math.exp(lp);
+    if (pr < 1e-300) continue;
+    if (!cache.has(H)) cache.set(H, conv(binPmf(Math.min(H, start - 1), q), binPmf(Math.max(H - (start - 1), 0), h2)));
+    const d = conv(binPmf(N - K, q), cache.get(H));
+    for (let j = 0; j < KM; j++) dist[j] += pr * d[j];
   }
-  return { miss: Math.min(1, Math.max(0, miss)), eH };
+  return { dist, eH };
 }
+// P(当たり数 >= k)
+const atLeast = (dist, k) => Math.min(1, Math.max(0, 1 - dist.slice(0, k).reduce((a, b) => a + b, 0)));
 
 const MAX = 6, KEY = "monst-gacha-v1";
 let accounts = Array.from({ length: MAX }, (_, i) => ({ n: [100, 130][i] ?? 0, s: 0 }));
@@ -166,11 +186,14 @@ function update() {
   const used = Ns0.map((n, i) => i).filter(i => Ns0[i] > 0);
   const idx = used.length ? used : [0];
   const Ns = idx.map(i => Ns0[i]), Ss = idx.map(i => Ss0[i]);
+  const kk = Math.min(KM, Math.max(1, parseInt($("kk").value, 10) || 1));
+  document.querySelectorAll(".kk-l").forEach(e => e.textContent = kk);
   const res = Ns.map((n, k) => calc(n, Ss[k], p, s5, cup, start, per));
-  const missAll = res.reduce((a, r) => a * r.miss, 1);
+  const distAll = res.reduce((a, r) => conv(a, r.dist), [1, ...new Array(KM - 1).fill(0)]);
+  const missAll = distAll[0];
   const total = Ns.reduce((a, b) => a + b, 0);
   const one = calc(total, Ss[0], p, s5, cup, start, per);
-  const hitAll = 1 - missAll, hitOne = 1 - one.miss;
+  const hitAll = atLeast(distAll, kk), hitOne = atLeast(one.dist, kk);
 
   $("hit").textContent = pct(hitAll);
   $("hitSub").textContent = `${used.length}アカウント・合計${total}連`;
@@ -180,7 +203,7 @@ function update() {
   $("diff").innerHTML = used.length > 1
     ? `分けた場合との差 <span class="delta pos">${d >= 0 ? "+" : ""}${(d * 100).toFixed(2)}pt</span>`
     : "アカウントが1つのため同じ値です";
-  $("rows").innerHTML = Ns.map((n, k) => { const i = idx[k]; return `<tr><td>アカウント${String.fromCharCode(65 + i)}</td><td>${n}</td><td>${Ss[k]}</td><td>${res[k].eH.toFixed(2)}</td><td>${pct(1 - res[k].miss)}</td></tr>`; }).join("")
+  $("rows").innerHTML = Ns.map((n, k) => { const i = idx[k]; return `<tr><td>アカウント${String.fromCharCode(65 + i)}</td><td>${n}</td><td>${Ss[k]}</td><td>${res[k].eH.toFixed(2)}</td><td>${pct(atLeast(res[k].dist, kk))}</td></tr>`; }).join("")
     + `<tr><td><strong>1アカウントにまとめた場合（開始かけらはAの値）</strong></td><td>${total}</td><td>${Ss[0]}</td><td>${one.eH.toFixed(2)}</td><td>${pct(hitOne)}</td></tr>`;
 }
 
@@ -188,10 +211,10 @@ $("accs").addEventListener("input", e => {
   const { i, f } = e.target.dataset;
   if (i !== undefined) { accounts[i][f] = parseInt(e.target.value, 10) || 0; update(); save(); }
 });
-for (const id of ["rate", "s5", "cup", "start", "per"]) $(id).addEventListener("input", () => { update(); save(); });
+for (const id of ["rate", "s5", "cup", "start", "per", "kk"]) $(id).addEventListener("input", () => { update(); save(); });
 
 function snapshot() {
-  return { accounts, v: Object.fromEntries(["rate", "s5", "cup", "start", "per"].map(k => [k, $(k).value])) };
+  return { accounts, v: Object.fromEntries(["rate", "s5", "cup", "start", "per", "kk"].map(k => [k, $(k).value])) };
 }
 function save() {
   window.claude?.hot?.snapshot(snapshot);
