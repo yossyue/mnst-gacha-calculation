@@ -39,7 +39,7 @@ input[type=number]{font:inherit;color:var(--ink);background:var(--bg);border:1px
 input:focus-visible,button:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .unit{display:flex;align-items:center;gap:8px}
 .unit span{color:var(--muted);white-space:nowrap}
-.acc{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end}
+.acc{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:8px;align-items:end}
 .acc-list{display:flex;flex-direction:column;gap:10px}
 button{font:inherit;cursor:pointer;border-radius:6px;border:1px solid var(--line);background:var(--soft);color:var(--ink);padding:8px 12px}
 button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:700}
@@ -102,11 +102,11 @@ th{color:var(--muted);font-weight:500;font-size:12px}
       </div>
       <div class="tbl">
         <table>
-          <thead><tr><th>アカウント</th><th>連数</th><th>ホシ玉の期待個数</th><th>1体以上出る確率</th></tr></thead>
+          <thead><tr><th>アカウント</th><th>連数</th><th>開始かけら</th><th>ホシ玉の期待個数</th><th>1体以上出る確率</th></tr></thead>
           <tbody id="rows"></tbody>
         </table>
       </div>
-      <p class="note">計算の前提: 各ガチャは独立、星5以外が出るたびにかけらが1つ貯まる、ホシ玉の抽選は連数に含めない、キュピーンはアカウントごとに数える。ホシ玉は1回ごとに、キュピーン成功なら目当て確定、失敗なら星5内の目当て率（目当て率 ÷ 星5率）で抽選します。</p>
+      <p class="note">計算の前提: 各ガチャは独立、星5以外が出るたびにかけらが1つ貯まる、開始時のかけらは各アカウントの最初の貯まり具合、ホシ玉の抽選は連数に含めない、キュピーンはアカウントごとに数える。ホシ玉は1回ごとに、キュピーン成功なら目当て確定、失敗なら星5内の目当て率（目当て率 ÷ 星5率）で抽選します。</p>
     </section>
   </div>
 </div>
@@ -116,14 +116,14 @@ const $ = id => document.getElementById(id);
 const pct = x => (x * 100).toFixed(x >= 0.9995 ? 2 : 2) + "%";
 
 // 1アカウントで N 連したときの {miss: 1体も出ない確率, eH: ホシ玉の期待個数}
-function calc(N, p, s5, cup, start, per) {
+function calc(N, s0, p, s5, cup, start, per) {
   const q = p / s5, r = s5 - p, nq = 1 - q;
   const lf = [0];
   for (let i = 1; i <= N; i++) lf[i] = lf[i - 1] + Math.log(i);
   const lg = (cnt, x) => cnt === 0 ? 0 : cnt * Math.log(x);
   let miss = 0, eH = 0;
   for (let K = 0; K <= N; K++) {
-    const H = Math.floor(K / per);
+    const H = Math.floor((s0 + K) / per);
     const lc = lf[N] - lf[K] - lf[N - K];
     const early = Math.min(H, start - 1), late = Math.max(H - (start - 1), 0);
     const lp = lc + lg(K, 1 - s5) + lg(N - K, r) + lg(early, nq) + lg(late, (1 - cup) * nq);
@@ -134,13 +134,16 @@ function calc(N, p, s5, cup, start, per) {
   return { miss: Math.min(1, Math.max(0, miss)), eH };
 }
 
-let accounts = [100, 130];
+let accounts = [{ n: 100, s: 0 }, { n: 130, s: 0 }];
 
 function renderAccounts() {
-  $("accs").innerHTML = accounts.map((n, i) => `
+  $("accs").innerHTML = accounts.map((a, i) => `
     <div class="acc">
       <label for="acc${i}">アカウント${String.fromCharCode(65 + i)}の連数
-        <span class="unit"><input id="acc${i}" data-i="${i}" type="number" min="0" max="3000" step="1" value="${n}"><span>連</span></span>
+        <span class="unit"><input id="acc${i}" data-i="${i}" data-f="n" type="number" min="0" max="3000" step="1" value="${a.n}"><span>連</span></span>
+      </label>
+      <label for="sh${i}">開始時のかけら
+        <span class="unit"><input id="sh${i}" data-i="${i}" data-f="s" type="number" min="0" max="49" step="1" value="${a.s}"><span>個</span></span>
       </label>
       <button type="button" data-del="${i}" ${accounts.length <= 1 ? "disabled" : ""} aria-label="アカウント${String.fromCharCode(65 + i)}を削除">削除</button>
     </div>`).join("");
@@ -158,11 +161,12 @@ function update() {
     return;
   }
   err.textContent = "";
-  const Ns = accounts.map(n => Math.max(0, Math.min(3000, Math.floor(n) || 0)));
-  const res = Ns.map(n => calc(n, p, s5, cup, start, per));
+  const Ns = accounts.map(a => Math.max(0, Math.min(3000, Math.floor(a.n) || 0)));
+  const Ss = accounts.map(a => Math.max(0, Math.min(per - 1, Math.floor(a.s) || 0)));
+  const res = Ns.map((n, i) => calc(n, Ss[i], p, s5, cup, start, per));
   const missAll = res.reduce((a, r) => a * r.miss, 1);
   const total = Ns.reduce((a, b) => a + b, 0);
-  const one = calc(total, p, s5, cup, start, per);
+  const one = calc(total, Ss[0], p, s5, cup, start, per);
   const hitAll = 1 - missAll, hitOne = 1 - one.miss;
 
   $("hit").textContent = pct(hitAll);
@@ -173,13 +177,13 @@ function update() {
   $("diff").innerHTML = Ns.length > 1
     ? `分けた場合との差 <span class="delta pos">${d >= 0 ? "+" : ""}${(d * 100).toFixed(2)}pt</span>`
     : "アカウントが1つのため同じ値です";
-  $("rows").innerHTML = Ns.map((n, i) => `<tr><td>アカウント${String.fromCharCode(65 + i)}</td><td>${n}</td><td>${res[i].eH.toFixed(2)}</td><td>${pct(1 - res[i].miss)}</td></tr>`).join("")
-    + `<tr><td><strong>1アカウントにまとめた場合</strong></td><td>${total}</td><td>${one.eH.toFixed(2)}</td><td>${pct(hitOne)}</td></tr>`;
+  $("rows").innerHTML = Ns.map((n, i) => `<tr><td>アカウント${String.fromCharCode(65 + i)}</td><td>${n}</td><td>${Ss[i]}</td><td>${res[i].eH.toFixed(2)}</td><td>${pct(1 - res[i].miss)}</td></tr>`).join("")
+    + `<tr><td><strong>1アカウントにまとめた場合（開始かけらはAの値）</strong></td><td>${total}</td><td>${Ss[0]}</td><td>${one.eH.toFixed(2)}</td><td>${pct(hitOne)}</td></tr>`;
 }
 
 $("accs").addEventListener("input", e => {
-  const i = e.target.dataset.i;
-  if (i !== undefined) { accounts[i] = parseInt(e.target.value, 10) || 0; update(); save(); }
+  const { i, f } = e.target.dataset;
+  if (i !== undefined) { accounts[i][f] = parseInt(e.target.value, 10) || 0; update(); save(); }
 });
 $("accs").addEventListener("click", e => {
   const b = e.target.closest("[data-del]");
@@ -187,7 +191,7 @@ $("accs").addEventListener("click", e => {
 });
 $("add").addEventListener("click", () => {
   if (accounts.length >= 10) return;
-  accounts.push(100); renderAccounts(); update(); save();
+  accounts.push({ n: 100, s: 0 }); renderAccounts(); update(); save();
 });
 for (const id of ["rate", "s5", "cup", "start", "per"]) $(id).addEventListener("input", () => { update(); save(); });
 
@@ -196,7 +200,7 @@ function snapshot() {
 }
 function save() { window.claude?.hot?.snapshot(snapshot); }
 function start(d) {
-  if (d?.accounts?.length) accounts = d.accounts;
+  if (d?.accounts?.length) accounts = d.accounts.map(a => typeof a === "number" ? { n: a, s: 0 } : a);
   if (d?.v) for (const k in d.v) if ($(k)) $(k).value = d.v[k];
   renderAccounts(); update(); save();
 }
