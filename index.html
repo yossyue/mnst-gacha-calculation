@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>モンスト ガチャ確率計算</title>
+<meta name="claude:search" content="モンストのガチャで目当てキャラが1体以上出る確率を計算するツールです。目当ての排出率、各アカウントの連数、ホシ玉とキュピーンの条件を入力すると、複数アカウントに分けた場合と1アカウントにまとめた場合の当選率を比較できます。ゲーム用の確率電卓です。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+/* Layout: 左に入力、右に結果の2カラム。スマホでは縦積み。 */
+:root{
+  --bg:#f4f5f8; --panel:#ffffff; --ink:#1b2033; --muted:#5c637a; --line:#dde0ea;
+  --accent:#d6432b; --accent-ink:#ffffff; --good:#1c7a52; --soft:#eceef6;
+  --font:"Noto Sans JP",system-ui,-apple-system,"Hiragino Sans","Yu Gothic",sans-serif;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#121523; --panel:#1b2033; --ink:#e8eaf3; --muted:#9aa1b8; --line:#2f3650;
+    --accent:#ff6a4f; --accent-ink:#1b1210; --good:#4fcf95; --soft:#242b45; color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#121523; --panel:#1b2033; --ink:#e8eaf3; --muted:#9aa1b8; --line:#2f3650;
+  --accent:#ff6a4f; --accent-ink:#1b1210; --good:#4fcf95; --soft:#242b45; color-scheme:dark;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--font);line-height:1.6;font-size:15px}
+.wrap{max-width:1000px;margin:0 auto;padding:24px 16px 48px}
+h1{font-size:22px;margin:0 0 4px;text-wrap:balance}
+.lead{color:var(--muted);margin:0 0 20px;font-size:14px}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:16px;align-items:start}
+@media (max-width:760px){.grid{grid-template-columns:minmax(0,1fr)}}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px;display:flex;flex-direction:column;gap:14px}
+h2{font-size:14px;margin:0;color:var(--muted);font-weight:700;letter-spacing:.02em}
+label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted)}
+input[type=number]{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:8px 10px;width:100%;font-variant-numeric:tabular-nums}
+input:focus-visible,button:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.unit{display:flex;align-items:center;gap:8px}
+.unit span{color:var(--muted);white-space:nowrap}
+.acc{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end}
+.acc-list{display:flex;flex-direction:column;gap:10px}
+button{font:inherit;cursor:pointer;border-radius:6px;border:1px solid var(--line);background:var(--soft);color:var(--ink);padding:8px 12px}
+button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:700}
+button:disabled{opacity:.4;cursor:default}
+details{border-top:1px solid var(--line);padding-top:12px}
+summary{cursor:pointer;color:var(--muted);font-size:13px}
+.adv{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.tile{background:var(--soft);border-radius:8px;padding:12px}
+.tile.main{grid-column:1/-1;background:var(--accent);color:var(--accent-ink)}
+.tile .k{font-size:12px;opacity:.85}
+.tile .v{font-size:28px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.3}
+.tile.main .v{font-size:40px}
+.tile .s{font-size:12px;opacity:.85}
+.tbl{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums;font-size:14px}
+th,td{text-align:right;padding:6px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+th:first-child,td:first-child{text-align:left}
+th{color:var(--muted);font-weight:500;font-size:12px}
+.note{font-size:12.5px;color:var(--muted);margin:0}
+.delta{font-weight:700}
+.delta.pos{color:var(--good)}
+.err{color:var(--accent);font-size:13px;min-height:1.2em;margin:0}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>モンスト ガチャ確率計算</h1>
+  <p class="lead">目当てが1体以上出る確率を、ホシ玉とキュピーンを含めて計算します。複数アカウントに分けた場合も比べられます。</p>
+
+  <div class="grid">
+    <section class="panel" aria-label="入力">
+      <h2>入力</h2>
+      <label for="rate">目当ての排出率
+        <span class="unit"><input id="rate" type="number" min="0" max="12" step="0.01" value="0.5"><span>%</span></span>
+      </label>
+      <div>
+        <h2 style="margin-bottom:8px">アカウントごとの連数</h2>
+        <div class="acc-list" id="accs"></div>
+        <button id="add" type="button" style="margin-top:10px">アカウントを追加</button>
+      </div>
+      <details>
+        <summary>詳細設定</summary>
+        <div class="adv">
+          <label for="s5">星5の排出率（%）<input id="s5" type="number" min="0.01" max="100" step="0.01" value="12"></label>
+          <label for="cup">キュピーン確率（%）<input id="cup" type="number" min="0" max="100" step="1" value="25"></label>
+          <label for="start">キュピーン開始（◯個目から）<input id="start" type="number" min="1" max="99" step="1" value="4"></label>
+          <label for="per">ホシ玉1個に必要なかけら<input id="per" type="number" min="1" max="500" step="1" value="50"></label>
+        </div>
+      </details>
+      <p class="err" id="err" role="alert"></p>
+    </section>
+
+    <section class="panel" aria-label="結果" aria-live="polite">
+      <h2>結果</h2>
+      <div class="tiles">
+        <div class="tile main"><div class="k">全アカウント合計で1体以上出る確率</div><div class="v" id="hit">-</div><div class="s" id="hitSub"></div></div>
+        <div class="tile"><div class="k">全アカウントで1体も出ない確率</div><div class="v" id="miss">-</div></div>
+        <div class="tile"><div class="k">同じ合計連数を1アカウントで回した場合</div><div class="v" id="single">-</div><div class="s" id="diff"></div></div>
+      </div>
+      <div class="tbl">
+        <table>
+          <thead><tr><th>アカウント</th><th>連数</th><th>ホシ玉の期待個数</th><th>1体以上出る確率</th></tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+      <p class="note">計算の前提: 各ガチャは独立、星5以外が出るたびにかけらが1つ貯まる、ホシ玉の抽選は連数に含めない、キュピーンはアカウントごとに数える。ホシ玉は1回ごとに、キュピーン成功なら目当て確定、失敗なら星5内の目当て率（目当て率 ÷ 星5率）で抽選します。</p>
+    </section>
+  </div>
+</div>
+
+<script type="module">
+const $ = id => document.getElementById(id);
+const pct = x => (x * 100).toFixed(x >= 0.9995 ? 2 : 2) + "%";
+
+// 1アカウントで N 連したときの {miss: 1体も出ない確率, eH: ホシ玉の期待個数}
+function calc(N, p, s5, cup, start, per) {
+  const q = p / s5, r = s5 - p, nq = 1 - q;
+  const lf = [0];
+  for (let i = 1; i <= N; i++) lf[i] = lf[i - 1] + Math.log(i);
+  const lg = (cnt, x) => cnt === 0 ? 0 : cnt * Math.log(x);
+  let miss = 0, eH = 0;
+  for (let K = 0; K <= N; K++) {
+    const H = Math.floor(K / per);
+    const lc = lf[N] - lf[K] - lf[N - K];
+    const early = Math.min(H, start - 1), late = Math.max(H - (start - 1), 0);
+    const lp = lc + lg(K, 1 - s5) + lg(N - K, r) + lg(early, nq) + lg(late, (1 - cup) * nq);
+    const pr = Math.exp(lc + lg(K, 1 - s5) + lg(N - K, s5));
+    eH += pr * H;
+    miss += Math.exp(lp);
+  }
+  return { miss: Math.min(1, Math.max(0, miss)), eH };
+}
+
+let accounts = [100, 130];
+
+function renderAccounts() {
+  $("accs").innerHTML = accounts.map((n, i) => `
+    <div class="acc">
+      <label for="acc${i}">アカウント${String.fromCharCode(65 + i)}の連数
+        <span class="unit"><input id="acc${i}" data-i="${i}" type="number" min="0" max="3000" step="1" value="${n}"><span>連</span></span>
+      </label>
+      <button type="button" data-del="${i}" ${accounts.length <= 1 ? "disabled" : ""} aria-label="アカウント${String.fromCharCode(65 + i)}を削除">削除</button>
+    </div>`).join("");
+}
+
+function update() {
+  const p = parseFloat($("rate").value) / 100;
+  const s5 = parseFloat($("s5").value) / 100;
+  const cup = parseFloat($("cup").value) / 100;
+  const start = Math.max(1, Math.floor(parseFloat($("start").value)));
+  const per = Math.max(1, Math.floor(parseFloat($("per").value)));
+  const err = $("err");
+  if (![p, s5, cup, start, per].every(Number.isFinite) || p < 0 || s5 <= 0 || p > s5 || cup < 0 || cup > 1) {
+    err.textContent = "目当ての排出率は0%以上、星5の排出率以下で入力してください。";
+    return;
+  }
+  err.textContent = "";
+  const Ns = accounts.map(n => Math.max(0, Math.min(3000, Math.floor(n) || 0)));
+  const res = Ns.map(n => calc(n, p, s5, cup, start, per));
+  const missAll = res.reduce((a, r) => a * r.miss, 1);
+  const total = Ns.reduce((a, b) => a + b, 0);
+  const one = calc(total, p, s5, cup, start, per);
+  const hitAll = 1 - missAll, hitOne = 1 - one.miss;
+
+  $("hit").textContent = pct(hitAll);
+  $("hitSub").textContent = `${Ns.length}アカウント・合計${total}連`;
+  $("miss").textContent = pct(missAll);
+  $("single").textContent = pct(hitOne);
+  const d = hitOne - hitAll;
+  $("diff").innerHTML = Ns.length > 1
+    ? `分けた場合との差 <span class="delta pos">${d >= 0 ? "+" : ""}${(d * 100).toFixed(2)}pt</span>`
+    : "アカウントが1つのため同じ値です";
+  $("rows").innerHTML = Ns.map((n, i) => `<tr><td>アカウント${String.fromCharCode(65 + i)}</td><td>${n}</td><td>${res[i].eH.toFixed(2)}</td><td>${pct(1 - res[i].miss)}</td></tr>`).join("")
+    + `<tr><td><strong>1アカウントにまとめた場合</strong></td><td>${total}</td><td>${one.eH.toFixed(2)}</td><td>${pct(hitOne)}</td></tr>`;
+}
+
+$("accs").addEventListener("input", e => {
+  const i = e.target.dataset.i;
+  if (i !== undefined) { accounts[i] = parseInt(e.target.value, 10) || 0; update(); save(); }
+});
+$("accs").addEventListener("click", e => {
+  const b = e.target.closest("[data-del]");
+  if (b && accounts.length > 1) { accounts.splice(+b.dataset.del, 1); renderAccounts(); update(); save(); }
+});
+$("add").addEventListener("click", () => {
+  if (accounts.length >= 10) return;
+  accounts.push(100); renderAccounts(); update(); save();
+});
+for (const id of ["rate", "s5", "cup", "start", "per"]) $(id).addEventListener("input", () => { update(); save(); });
+
+function snapshot() {
+  return { accounts, v: Object.fromEntries(["rate", "s5", "cup", "start", "per"].map(k => [k, $(k).value])) };
+}
+function save() { window.claude?.hot?.snapshot(snapshot); }
+function start(d) {
+  if (d?.accounts?.length) accounts = d.accounts;
+  if (d?.v) for (const k in d.v) if ($(k)) $(k).value = d.v[k];
+  renderAccounts(); update(); save();
+}
+window.claude?.hot?.ready ? window.claude.hot.ready(start) : start(window.claude?.hot?.data ?? {});
+</script>
+</body>
+</html>
